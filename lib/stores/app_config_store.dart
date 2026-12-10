@@ -9,12 +9,17 @@ import '../services/mall_api.dart';
 class AppConfigStore extends ChangeNotifier {
   AppConfigStore({MallApi? api}) : _api = api ?? MallApi();
 
+  static const _minimumCheckInterval = Duration(seconds: 10);
+
   final MallApi _api;
   String? serviceUrl;
   AppUpdateInfo? update;
   bool _checkingUpdate = false;
+  DateTime? _lastUpdateCheckAt;
 
   Future<void> refresh() async {
+    final shouldCheckUpdate = _canCheckUpdate();
+    if (shouldCheckUpdate) _lastUpdateCheckAt = DateTime.now();
     try {
       final raw = await _api.appConfig();
       final payload = _decodePayload(raw);
@@ -23,26 +28,37 @@ class AppConfigStore extends ChangeNotifier {
       serviceUrl = enabled && link != null && _safeUri(link) != null
           ? link
           : null;
-      update = _parseUpdate(payload);
+      if (shouldCheckUpdate) {
+        update = _parseUpdate(payload);
+      }
     } catch (_) {
       serviceUrl = null;
     }
     notifyListeners();
   }
 
-  Future<void> checkUpdate() async {
+  Future<void> checkUpdate({bool force = false}) async {
     if (_checkingUpdate) return;
+    if (!force && !_canCheckUpdate()) return;
     _checkingUpdate = true;
+    _lastUpdateCheckAt = DateTime.now();
     try {
       final raw = await _api.appConfig();
       final next = _parseUpdate(_decodePayload(raw));
-      if (next != null && next.version != update?.version) {
-        update = next;
-        notifyListeners();
-      }
+      update = next;
+      notifyListeners();
+    } catch (_) {
+      // Keep the last successful update state; a transient network failure
+      // should not force an old prompt or crash the current page.
     } finally {
       _checkingUpdate = false;
     }
+  }
+
+  bool _canCheckUpdate() {
+    final lastCheck = _lastUpdateCheckAt;
+    return lastCheck == null ||
+        DateTime.now().difference(lastCheck) >= _minimumCheckInterval;
   }
 
   Map<String, dynamic> _decodePayload(dynamic raw) {
@@ -74,14 +90,19 @@ class AppConfigStore extends ChangeNotifier {
   }
 
   bool _isNewer(String target, String current) {
-    final a = target.split('.').map((e) => asInt(e)).toList();
-    final b = current.split('.').map((e) => asInt(e)).toList();
+    final a = target.trim().split('.').map(_versionPart).toList();
+    final b = current.trim().split('.').map(_versionPart).toList();
     for (var i = 0; i < (a.length > b.length ? a.length : b.length); i++) {
       final left = i < a.length ? a[i] : 0;
       final right = i < b.length ? b[i] : 0;
       if (left != right) return left > right;
     }
     return false;
+  }
+
+  int _versionPart(String value) {
+    final match = RegExp(r'^\d+').firstMatch(value.trim());
+    return match == null ? 0 : int.tryParse(match.group(0)!) ?? 0;
   }
 
   Uri? _safeUri(String value) {

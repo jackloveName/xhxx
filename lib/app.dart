@@ -1,11 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'core/app_config.dart';
 import 'core/app_theme.dart';
+import 'core/app_version.dart';
 import 'screens/cart_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/legal_document_screen.dart';
@@ -354,10 +358,15 @@ class MainShell extends StatefulWidget {
 }
 
 class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
+  static const _skippedUpdateVersionKey = 'app.update.skipped.version';
+  static const _skippedUpdateUntilKey = 'app.update.skipped.until';
+  static const _optionalUpdateSkipDuration = Duration(hours: 24);
+
   int _index = 0;
   bool _offeredLogin = false;
-  bool _offeredUpdate = false;
+  bool _showingUpdate = false;
   bool _showingLogin = false;
+  String? _lastOfferedUpdateVersion;
   SessionStore? _session;
   PrivacyConsentStore? _privacy;
   bool _wasLoggedIn = false;
@@ -417,13 +426,21 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
+    unawaited(_refreshOnResume());
+  }
+
+  Future<void> _refreshOnResume() async {
+    if (!mounted || _privacy?.accepted != true) return;
     final session = context.read<SessionStore>();
-    context.read<AppConfigStore>().refresh();
+    final config = context.read<AppConfigStore>();
+    await config.refresh();
+    if (!mounted) return;
     if (session.isLoggedIn) {
       session.refreshProfile();
       context.read<CartStore>().load();
     }
     context.read<BorrowStore>().refresh(session.profile);
+    await _offerUpdateIfNeeded();
   }
 
   void _onSessionChanged() {
@@ -458,50 +475,54 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
       context.read<CartStore>().load();
       borrow.refresh(session.profile);
     }
-    _offerUpdateIfNeeded();
+    await _offerUpdateIfNeeded();
   }
 
-  void _offerUpdateIfNeeded() {
-    if (!mounted || _offeredUpdate) return;
+  Future<void> _offerUpdateIfNeeded() async {
+    if (!mounted || _showingUpdate || _privacy?.accepted != true) return;
     final update = context.read<AppConfigStore>().update;
     if (update == null) return;
-    _offeredUpdate = true;
-    showDialog<void>(
+    if (_lastOfferedUpdateVersion == update.version) return;
+    if (!update.mandatory && await _shouldSkipUpdate(update.version)) return;
+    if (!mounted || _showingUpdate) return;
+
+    _showingUpdate = true;
+    _lastOfferedUpdateVersion = update.version;
+    await showDialog<void>(
       context: context,
       barrierDismissible: !update.mandatory,
-      builder: (context) => PopScope(
+      barrierColor: Colors.black.withValues(alpha: 0.52),
+      useSafeArea: true,
+      builder: (dialogContext) => PopScope(
         canPop: !update.mandatory,
-        child: AlertDialog(
-          title: const Row(
-            children: [
-              BrandMark(size: 34),
-              SizedBox(width: 10),
-              Text('应用有新版本'),
-            ],
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('最新版本 ${update.version}'),
-              const SizedBox(height: 10),
-              Text(update.description),
-            ],
-          ),
-          actions: [
-            if (!update.mandatory)
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('稍后更新'),
-              ),
-            FilledButton(
-              onPressed: () =>
-                  launchUrl(update.url, mode: LaunchMode.externalApplication),
-              child: const Text('前往更新'),
-            ),
-          ],
+        child: _AppUpdateDialog(
+          info: update,
+          onDismiss: update.mandatory
+              ? null
+              : () => Navigator.pop(dialogContext),
         ),
       ),
+    );
+    _showingUpdate = false;
+    if (!update.mandatory && mounted) {
+      await _skipUpdate(update.version);
+    }
+  }
+
+  Future<bool> _shouldSkipUpdate(String version) async {
+    final preferences = await SharedPreferences.getInstance();
+    final skippedVersion = preferences.getString(_skippedUpdateVersionKey);
+    final skippedUntil = preferences.getInt(_skippedUpdateUntilKey) ?? 0;
+    return skippedVersion == version &&
+        skippedUntil > DateTime.now().millisecondsSinceEpoch;
+  }
+
+  Future<void> _skipUpdate(String version) async {
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setString(_skippedUpdateVersionKey, version);
+    await preferences.setInt(
+      _skippedUpdateUntilKey,
+      DateTime.now().add(_optionalUpdateSkipDuration).millisecondsSinceEpoch,
     );
   }
 
@@ -540,12 +561,20 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   Future<void> _selectTab(int index) async {
     if (index == 0) {
       setState(() => _index = 0);
+      unawaited(_checkUpdateAfterNavigation());
       return;
     }
     if (!await _ensureLoggedIn()) return;
     if (!mounted) return;
     setState(() => _index = index);
     if (index == 1) context.read<CartStore>().load();
+    unawaited(_checkUpdateAfterNavigation());
+  }
+
+  Future<void> _checkUpdateAfterNavigation() async {
+    if (!mounted || _privacy?.accepted != true) return;
+    await context.read<AppConfigStore>().checkUpdate();
+    if (mounted) await _offerUpdateIfNeeded();
   }
 
   @override
@@ -615,6 +644,326 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                     color: AppColors.accent,
                   ),
                   label: '我的',
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AppUpdateDialog extends StatefulWidget {
+  const _AppUpdateDialog({required this.info, required this.onDismiss});
+
+  final AppUpdateInfo info;
+  final VoidCallback? onDismiss;
+
+  @override
+  State<_AppUpdateDialog> createState() => _AppUpdateDialogState();
+}
+
+class _AppUpdateDialogState extends State<_AppUpdateDialog> {
+  String? _openError;
+
+  Future<void> _openUpdate() async {
+    setState(() => _openError = null);
+    try {
+      final opened = await launchUrl(
+        widget.info.url,
+        mode: LaunchMode.externalApplication,
+      );
+      if (!opened && mounted) {
+        setState(() => _openError = '无法打开更新地址，请稍后重试。');
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _openError = '无法打开更新地址，请稍后重试。');
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final update = widget.info;
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: 430,
+          maxHeight: MediaQuery.sizeOf(context).height * 0.86,
+        ),
+        child: Material(
+          color: Colors.white,
+          elevation: 18,
+          shadowColor: Colors.black.withValues(alpha: 0.22),
+          borderRadius: BorderRadius.circular(24),
+          clipBehavior: Clip.antiAlias,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Stack(
+                  children: [
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Color(0x24C2410C), Colors.white],
+                        ),
+                      ),
+                      child: Column(
+                        children: [
+                          const BrandMark(size: 72),
+                          const SizedBox(height: 10),
+                          const Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                Icons.auto_awesome_rounded,
+                                size: 16,
+                                color: AppColors.accent,
+                              ),
+                              SizedBox(width: 5),
+                              Text(
+                                '版本更新',
+                                style: TextStyle(
+                                  color: AppColors.accent,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          const Text(
+                            '应用有新版本了',
+                            style: TextStyle(
+                              color: AppColors.ink,
+                              fontSize: 24,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '当前 ${AppVersion.value} · 最新 ${update.version}',
+                            style: const TextStyle(
+                              color: AppColors.ink2,
+                              fontSize: 12.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (widget.onDismiss != null)
+                      Positioned(
+                        top: 14,
+                        right: 14,
+                        child: Material(
+                          color: Colors.white.withValues(alpha: 0.78),
+                          shape: const CircleBorder(),
+                          child: IconButton(
+                            tooltip: '稍后更新',
+                            onPressed: widget.onDismiss,
+                            icon: const Icon(
+                              Icons.close_rounded,
+                              color: AppColors.ink2,
+                              size: 18,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '版本 ${update.version}',
+                                  style: const TextStyle(
+                                    color: AppColors.ink,
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  update.mandatory ? '需要更新后继续使用' : '更新后体验更稳定',
+                                  style: const TextStyle(
+                                    color: AppColors.ink2,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Container(
+                            height: 24,
+                            padding: const EdgeInsets.symmetric(horizontal: 9),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: update.mandatory
+                                  ? AppColors.accent
+                                  : AppColors.accent.withValues(alpha: 0.1),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Text(
+                              update.mandatory ? '必须更新' : '新版本',
+                              style: TextStyle(
+                                color: update.mandatory
+                                    ? Colors.white
+                                    : AppColors.accent,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: AppColors.canvas,
+                          borderRadius: BorderRadius.circular(13),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Row(
+                              children: [
+                                Icon(
+                                  Icons.description_outlined,
+                                  color: AppColors.ink,
+                                  size: 17,
+                                ),
+                                SizedBox(width: 6),
+                                Text(
+                                  '本次更新',
+                                  style: TextStyle(
+                                    color: AppColors.ink,
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxHeight: 124),
+                              child: SingleChildScrollView(
+                                child: Text(
+                                  update.description,
+                                  style: const TextStyle(
+                                    color: AppColors.ink2,
+                                    fontSize: 13.5,
+                                    height: 1.55,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (_openError != null) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                          _openError!,
+                          style: const TextStyle(
+                            color: AppColors.accent,
+                            fontSize: 12.5,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          if (widget.onDismiss != null) ...[
+                            Expanded(
+                              child: SizedBox(
+                                height: 46,
+                                child: Material(
+                                  color: const Color(0xFFF2F2F2),
+                                  borderRadius: BorderRadius.circular(23),
+                                  child: InkWell(
+                                    onTap: widget.onDismiss,
+                                    borderRadius: BorderRadius.circular(23),
+                                    child: const Center(
+                                      child: Text(
+                                        '稍后更新',
+                                        style: TextStyle(
+                                          color: AppColors.ink2,
+                                          fontSize: 14.5,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                          ],
+                          Expanded(
+                            child: SizedBox(
+                              height: 46,
+                              child: FilledButton.icon(
+                                onPressed: _openUpdate,
+                                style: FilledButton.styleFrom(
+                                  minimumSize: const Size(0, 46),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                  ),
+                                ),
+                                icon: const Icon(
+                                  Icons.open_in_new_rounded,
+                                  size: 17,
+                                ),
+                                label: const Text('立即更新'),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.verified_user_outlined,
+                            size: 14,
+                            color: AppColors.ink3,
+                          ),
+                          SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              '更新由官方版本配置提供，账号和订单数据不会丢失',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: AppColors.ink3,
+                                fontSize: 11.5,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),

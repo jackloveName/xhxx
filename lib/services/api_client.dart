@@ -16,6 +16,7 @@ class ApiException implements Exception {
   String toString() => message;
 }
 
+
 class ApiClient {
   ApiClient({http.Client? client}) : _providedClient = client;
 

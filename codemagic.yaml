@@ -24,9 +24,9 @@ workflows:
         script: flutter analyze --no-fatal-infos
       - name: Run Flutter tests
         script: flutter test
-      - name: Build Android release APKs
-        script: >-
-          flutter build apk --release --split-per-abi
-          --android-skip-build-dependency-validation --no-pub
+      - name: Build xhxx.apk
+        script: |
+          flutter build apk --release --android-skip-build-dependency-validation --no-pub
+          mv build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/xhxx.apk
     artifacts:
-      - build/app/outputs/flutter-apk/*-release.apk
+      - build/app/outputs/flutter-apk/xhxx.apk

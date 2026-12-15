@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../core/json_utils.dart';
 import '../core/app_version.dart';
+import '../core/web_url.dart';
 import '../services/mall_api.dart';
 
 class AppConfigStore extends ChangeNotifier {
@@ -17,8 +18,8 @@ class AppConfigStore extends ChangeNotifier {
   bool _checkingUpdate = false;
   DateTime? _lastUpdateCheckAt;
 
-  Future<void> refresh() async {
-    final shouldCheckUpdate = _canCheckUpdate();
+  Future<void> refresh({bool allowUpdateCheck = true}) async {
+    final shouldCheckUpdate = allowUpdateCheck && _canCheckUpdate();
     if (shouldCheckUpdate) _lastUpdateCheckAt = DateTime.now();
     try {
       final raw = await _api.appConfig();
@@ -30,6 +31,8 @@ class AppConfigStore extends ChangeNotifier {
           : null;
       if (shouldCheckUpdate) {
         update = _parseUpdate(payload);
+      } else if (!allowUpdateCheck) {
+        update = null;
       }
     } catch (_) {
       serviceUrl = null;
@@ -37,7 +40,20 @@ class AppConfigStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> checkUpdate({bool force = false}) async {
+  void clearUpdate() {
+    if (update == null) return;
+    update = null;
+    notifyListeners();
+  }
+
+  Future<void> checkUpdate({
+    bool force = false,
+    bool allowUpdateCheck = true,
+  }) async {
+    if (!allowUpdateCheck) {
+      clearUpdate();
+      return;
+    }
     if (_checkingUpdate) return;
     if (!force && !_canCheckUpdate()) return;
     _checkingUpdate = true;
@@ -106,9 +122,7 @@ class AppConfigStore extends ChangeNotifier {
   }
 
   Uri? _safeUri(String value) {
-    final uri = Uri.tryParse(value.trim());
-    if (uri == null || !{'http', 'https'}.contains(uri.scheme)) return null;
-    return uri.host.isEmpty ? null : uri;
+    return WebUrl.tryParseHttp(value);
   }
 }
 

@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/models.dart';
 import '../services/api_client.dart';
 import '../services/mall_api.dart';
+import '../services/session_data_cleaner.dart';
 
 class SessionStore extends ChangeNotifier {
   SessionStore({MallApi? api}) : _api = api ?? MallApi();
@@ -98,6 +99,7 @@ class SessionStore extends ChangeNotifier {
       prefs.remove(_profileKey),
       prefs.remove(_avatarOverrideKey),
       prefs.remove(_nicknameOverrideKey),
+      SessionDataCleaner.clear(),
     ]);
     notifyListeners();
   }

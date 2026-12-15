@@ -50,8 +50,8 @@ class _LegalDocumentScreenState extends State<LegalDocumentScreen> {
             ),
             '',
           )
-          .replaceAll(r'${name}', '贵州鑫旺谷网络科技有限公司')
-          .replaceAll(r'${email}', 'zjwzpgc@outlook.com')
+          .replaceAll(r'${name}', '广州市唯若科技有限公司')
+          .replaceAll(r'${email}', 'maemn9jn1u@163.com')
           .replaceAll('心选工坊', '小花心选');
       if (html.trim().isEmpty) {
         throw const ApiException(message: '协议内容为空');

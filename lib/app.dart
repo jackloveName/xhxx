@@ -433,14 +433,20 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     if (!mounted || _privacy?.accepted != true) return;
     final session = context.read<SessionStore>();
     final config = context.read<AppConfigStore>();
-    await config.refresh();
+    if (session.isLoggedIn) {
+      await session.refreshProfile();
+    }
+    if (!mounted) return;
+    final allowUpdateCheck = session.borrowEnabled;
+    await config.refresh(allowUpdateCheck: allowUpdateCheck);
     if (!mounted) return;
     if (session.isLoggedIn) {
-      session.refreshProfile();
       context.read<CartStore>().load();
     }
     context.read<BorrowStore>().refresh(session.profile);
-    await _offerUpdateIfNeeded();
+    if (allowUpdateCheck) {
+      await _offerUpdateIfNeeded();
+    }
   }
 
   void _onSessionChanged() {
@@ -453,20 +459,22 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
       if (_index != 0) setState(() => _index = 0);
       context.read<CartStore>().reset();
       context.read<BorrowStore>().reset();
+      context.read<AppConfigStore>().clearUpdate();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _showLogin(force: true);
       });
     } else if (logged && mounted) {
       context.read<CartStore>().load();
       context.read<BorrowStore>().refresh(session.profile);
+      unawaited(_checkUpdateAfterNavigation());
     }
   }
 
   Future<void> _bootstrap() async {
     final config = context.read<AppConfigStore>();
     final borrow = context.read<BorrowStore>();
-    await config.refresh();
     final session = _session;
+    await config.refresh(allowUpdateCheck: session?.borrowEnabled == true);
     if (session == null) return;
     await borrow.refresh(session.profile);
     if (!mounted) return;
@@ -475,11 +483,21 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
       context.read<CartStore>().load();
       borrow.refresh(session.profile);
     }
-    await _offerUpdateIfNeeded();
+    if (session.borrowEnabled) {
+      await _offerUpdateIfNeeded();
+    }
   }
 
   Future<void> _offerUpdateIfNeeded() async {
-    if (!mounted || _showingUpdate || _privacy?.accepted != true) return;
+    if (!mounted ||
+        _showingUpdate ||
+        _privacy?.accepted != true ||
+        _session?.borrowEnabled != true) {
+      if (_session?.borrowEnabled != true && mounted) {
+        context.read<AppConfigStore>().clearUpdate();
+      }
+      return;
+    }
     final update = context.read<AppConfigStore>().update;
     if (update == null) return;
     if (_lastOfferedUpdateVersion == update.version) return;
@@ -573,8 +591,11 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
 
   Future<void> _checkUpdateAfterNavigation() async {
     if (!mounted || _privacy?.accepted != true) return;
-    await context.read<AppConfigStore>().checkUpdate();
-    if (mounted) await _offerUpdateIfNeeded();
+    final allowUpdateCheck = _session?.borrowEnabled == true;
+    await context.read<AppConfigStore>().checkUpdate(
+      allowUpdateCheck: allowUpdateCheck,
+    );
+    if (mounted && allowUpdateCheck) await _offerUpdateIfNeeded();
   }
 
   @override

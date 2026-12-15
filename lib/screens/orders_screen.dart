@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../core/app_theme.dart';
 import '../core/json_utils.dart';
+import '../core/payment_countdown.dart';
 import '../models/models.dart';
 import '../services/mall_api.dart';
 import '../widgets/common.dart';
@@ -28,6 +31,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
   bool _loading = true;
   String? _error;
   int _loadGeneration = 0;
+  Timer? _countdownTimer;
+  DateTime _now = DateTime.now();
+  final Set<int> _autoCancelHandledIds = {};
+  bool _cancellingExpired = false;
 
   static const _filters = <(int?, String)>[
     (null, '全部'),
@@ -46,9 +53,17 @@ class _OrdersScreenState extends State<OrdersScreen> {
     });
   }
 
+  @override
+  void dispose() {
+    _countdownTimer?.cancel();
+    super.dispose();
+  }
+
   Future<void> _load() async {
     final generation = ++_loadGeneration;
     final requestedStatus = _status;
+    _countdownTimer?.cancel();
+    _countdownTimer = null;
     setState(() {
       _loading = true;
       _error = null;
@@ -85,12 +100,68 @@ class _OrdersScreenState extends State<OrdersScreen> {
         _orders = list;
         _loading = false;
       });
+      _refreshCountdownTimer();
     } catch (error) {
       if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _loading = false;
         _error = error.toString();
       });
+    }
+  }
+
+  void _refreshCountdownTimer() {
+    _countdownTimer?.cancel();
+    _countdownTimer = null;
+    _now = DateTime.now();
+    final unpaid = _orders
+        .where((order) => order.status == 1 && order.paymentDeadline != null)
+        .toList();
+    if (unpaid.isEmpty) return;
+
+    _cancelExpiredOrders(unpaid);
+    final hasFutureDeadline = unpaid.any(
+      (order) =>
+          paymentRemaining(order.paymentDeadline!, now: _now) > Duration.zero,
+    );
+    if (!hasFutureDeadline) return;
+
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      setState(() => _now = DateTime.now());
+      _cancelExpiredOrders(_orders);
+    });
+  }
+
+  void _cancelExpiredOrders(List<OrderItem> orders) {
+    if (_cancellingExpired) return;
+    final expired = orders.where((order) {
+      if (order.status != 1) return false;
+      final deadline = order.paymentDeadline;
+      if (deadline == null || deadline.isAfter(_now)) return false;
+      return !_autoCancelHandledIds.contains(order.id);
+    }).toList();
+    if (expired.isEmpty) return;
+
+    _cancellingExpired = true;
+    for (final order in expired) {
+      _autoCancelHandledIds.add(order.id);
+    }
+    _runExpiredCancellations(expired);
+  }
+
+  Future<void> _runExpiredCancellations(List<OrderItem> expired) async {
+    try {
+      for (final order in expired) {
+        try {
+          await _api.cancelOrder(order.id);
+        } catch (_) {
+          // The server may already have auto-cancelled the expired order.
+        }
+      }
+      if (mounted) await _load();
+    } finally {
+      _cancellingExpired = false;
     }
   }
 
@@ -194,6 +265,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
         separatorBuilder: (_, _) => const SizedBox(height: 12),
         itemBuilder: (context, index) => _OrderCard(
           order: _orders[index],
+          now: _now,
           onPay: () => _pay(_orders[index]),
           onDetail: () => _openDetail(_orders[index]),
         ),
@@ -205,16 +277,23 @@ class _OrdersScreenState extends State<OrdersScreen> {
 class _OrderCard extends StatelessWidget {
   const _OrderCard({
     required this.order,
+    required this.now,
     required this.onPay,
     required this.onDetail,
   });
 
   final OrderItem order;
+  final DateTime now;
   final VoidCallback onPay;
   final VoidCallback onDetail;
 
   @override
   Widget build(BuildContext context) {
+    final deadline = order.paymentDeadline;
+    final remaining = deadline == null
+        ? null
+        : paymentRemaining(deadline, now: now);
+    final expired = remaining == Duration.zero;
     return SurfaceCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -246,6 +325,45 @@ class _OrderCard extends StatelessWidget {
               ),
             ],
           ),
+          if (order.status == 1 && remaining != null) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF7ED),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.timer_outlined,
+                    color: AppColors.accent,
+                    size: 16,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      expired ? '订单已超时，正在自动取消' : '支付剩余时间',
+                      style: const TextStyle(
+                        color: AppColors.ink2,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    expired ? '--:--:--' : formatPaymentCountdown(remaining),
+                    style: const TextStyle(
+                      color: AppColors.accent,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           Row(
             children: [

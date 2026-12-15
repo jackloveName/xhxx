@@ -3,6 +3,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../core/app_theme.dart';
+import '../core/web_url.dart';
 import '../widgets/common.dart';
 
 class WebViewScreen extends StatefulWidget {
@@ -24,7 +25,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
   void initState() {
     super.initState();
     _title = widget.title;
-    _controller = WebViewController()
+    final controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(const Color(0xFFFBFAF7))
       ..setNavigationDelegate(
@@ -48,25 +49,34 @@ class _WebViewScreenState extends State<WebViewScreen> {
             if (mounted) setState(() => _failed = true);
           },
           onNavigationRequest: (request) async {
-            final uri = Uri.tryParse(request.url);
-            if (uri == null) return NavigationDecision.prevent;
-            if (const [
-              'http',
-              'https',
-              'about',
-              'data',
-              'blob',
-            ].contains(uri.scheme)) {
+            final rawUri = Uri.tryParse(request.url);
+            if (rawUri != null &&
+                const ['about', 'data', 'blob'].contains(rawUri.scheme)) {
               return NavigationDecision.navigate;
             }
-            if (const ['tel', 'mailto', 'sms'].contains(uri.scheme)) {
-              await launchUrl(uri, mode: LaunchMode.externalApplication);
+            final webUri = WebUrl.tryParseHttp(request.url);
+            if (webUri != null) {
+              if (webUri.toString() != request.url) {
+                await _controller.loadRequest(webUri);
+                return NavigationDecision.prevent;
+              }
+              return NavigationDecision.navigate;
+            }
+            if (rawUri != null &&
+                const ['tel', 'mailto', 'sms'].contains(rawUri.scheme)) {
+              await launchUrl(rawUri, mode: LaunchMode.externalApplication);
             }
             return NavigationDecision.prevent;
           },
         ),
-      )
-      ..loadRequest(Uri.parse(widget.url));
+      );
+    _controller = controller;
+    final initialUri = WebUrl.tryParseHttp(widget.url);
+    if (initialUri == null) {
+      _failed = true;
+      return;
+    }
+    controller.loadRequest(initialUri);
   }
 
   void _reload() {
@@ -132,9 +142,13 @@ class _HtmlWebViewScreenState extends State<HtmlWebViewScreen> {
       ..setNavigationDelegate(
         NavigationDelegate(
           onNavigationRequest: (request) async {
+            final webUri = WebUrl.tryParseHttp(request.url);
+            if (webUri != null) {
+              await launchUrl(webUri, mode: LaunchMode.externalApplication);
+              return NavigationDecision.prevent;
+            }
             final uri = Uri.tryParse(request.url);
-            if (uri == null) return NavigationDecision.prevent;
-            if (const ['http', 'https', 'mailto', 'tel'].contains(uri.scheme)) {
+            if (uri != null && const ['mailto', 'tel'].contains(uri.scheme)) {
               await launchUrl(uri, mode: LaunchMode.externalApplication);
             }
             return NavigationDecision.prevent;

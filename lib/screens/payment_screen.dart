@@ -26,16 +26,34 @@ class PaymentScreen extends StatefulWidget {
   State<PaymentScreen> createState() => _PaymentScreenState();
 }
 
-class _PaymentScreenState extends State<PaymentScreen> {
+class _PaymentScreenState extends State<PaymentScreen>
+    with WidgetsBindingObserver {
   final _api = MallApi();
   _PayState _state = _PayState.idle;
   String? _message;
   Timer? _pollTimer;
+  int _pollGeneration = 0;
+  bool _checkingPaid = false;
+  bool _awaitingAlipayReturn = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _pollGeneration++;
     _pollTimer?.cancel();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed || !_awaitingAlipayReturn) return;
+    _resumePaymentConfirmation();
   }
 
   @override
@@ -258,6 +276,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
   );
 
   Future<void> _pay() async {
+    _pollGeneration++;
+    _pollTimer?.cancel();
+    _awaitingAlipayReturn = false;
     setState(() {
       _state = _PayState.paying;
       _message = null;
@@ -300,6 +321,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
         return;
       }
       if (!mounted) return;
+      _awaitingAlipayReturn = true;
       setState(() => _state = _PayState.waiting);
       _startPolling();
     } catch (error) {
@@ -312,18 +334,38 @@ class _PaymentScreenState extends State<PaymentScreen> {
     }
   }
 
-  void _startPolling() {
+  void _resumePaymentConfirmation() {
+    if (!mounted || _state == _PayState.success) return;
+    if (_state != _PayState.waiting) {
+      setState(() {
+        _state = _PayState.waiting;
+        _message = null;
+      });
+    }
+    _startPolling(immediate: true);
+  }
+
+  void _startPolling({bool immediate = false}) {
     _pollTimer?.cancel();
+    final generation = ++_pollGeneration;
     var attempts = 0;
-    _pollTimer = Timer.periodic(const Duration(seconds: 2), (timer) async {
+
+    Future<void> poll() async {
+      if (!mounted ||
+          _state != _PayState.waiting ||
+          generation != _pollGeneration) {
+        return;
+      }
       attempts += 1;
       final paid = await _checkPaid();
+      if (!mounted || generation != _pollGeneration) return;
       if (paid) {
-        timer.cancel();
+        _awaitingAlipayReturn = false;
+        _pollTimer?.cancel();
         return;
       }
       if (attempts >= 15) {
-        timer.cancel();
+        _pollTimer?.cancel();
         if (mounted && _state == _PayState.waiting) {
           setState(() {
             _state = _PayState.failed;
@@ -331,16 +373,27 @@ class _PaymentScreenState extends State<PaymentScreen> {
           });
         }
       }
+    }
+
+    _pollTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      poll();
     });
+    if (immediate) poll();
   }
 
   Future<bool> _checkPaid() async {
+    if (_checkingPaid) return false;
+    _checkingPaid = true;
     try {
       final paid = await _api.isPaid(widget.orderIds);
-      if (paid && mounted) setState(() => _state = _PayState.success);
+      if (paid && mounted) {
+        setState(() => _state = _PayState.success);
+      }
       return paid;
     } catch (_) {
       return false;
+    } finally {
+      _checkingPaid = false;
     }
   }
 }

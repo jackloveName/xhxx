@@ -1,6 +1,5 @@
 package com.app.rhxj
 
-import android.app.Activity
 import android.content.Intent
 import android.location.Address
 import android.location.Geocoder
@@ -8,7 +7,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.provider.ContactsContract
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -17,26 +15,12 @@ import java.util.Locale
 
 class MainActivity : FlutterActivity() {
     companion object {
-        private const val CONTACT_PICKER_CHANNEL =
-            "com.app.rhxj/contact_picker"
         private const val SYSTEM_SETTINGS_CHANNEL =
             "com.app.rhxj/system_settings"
-        private const val CONTACT_PICK_REQUEST = 7301
     }
-
-    private var pendingContactResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(
-            flutterEngine.dartExecutor.binaryMessenger,
-            CONTACT_PICKER_CHANNEL,
-        ).setMethodCallHandler { call, result ->
-            when (call.method) {
-                "pick" -> openContactPicker(result)
-                else -> result.notImplemented()
-            }
-        }
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             SYSTEM_SETTINGS_CHANNEL,
@@ -169,71 +153,5 @@ class MainActivity : FlutterActivity() {
                 false
             }
         }
-    }
-
-    private fun openContactPicker(result: MethodChannel.Result) {
-        if (pendingContactResult != null) {
-            result.error("busy", "通讯录选择器已打开", null)
-            return
-        }
-        pendingContactResult = result
-        val intent = Intent(
-            Intent.ACTION_PICK,
-            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-        )
-        try {
-            startActivityForResult(intent, CONTACT_PICK_REQUEST)
-        } catch (error: Exception) {
-            pendingContactResult = null
-            result.error("unavailable", "无法打开通讯录", error.message)
-        }
-    }
-
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != CONTACT_PICK_REQUEST) return
-        val result = pendingContactResult ?: return
-        pendingContactResult = null
-
-        if (resultCode != Activity.RESULT_OK || data?.data == null) {
-            result.success(null)
-            return
-        }
-
-        val projection = arrayOf(
-            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-            ContactsContract.CommonDataKinds.Phone.NUMBER,
-        )
-        try {
-            contentResolver.query(data.data!!, projection, null, null, null)?.use { cursor ->
-                if (!cursor.moveToFirst()) {
-                    result.success(null)
-                    return@use
-                }
-                val nameIndex = cursor.getColumnIndex(
-                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-                )
-                val numberIndex = cursor.getColumnIndex(
-                    ContactsContract.CommonDataKinds.Phone.NUMBER,
-                )
-                val name = if (nameIndex >= 0) cursor.getString(nameIndex).orEmpty() else ""
-                val number = if (numberIndex >= 0) cursor.getString(numberIndex).orEmpty() else ""
-                result.success(
-                    mapOf(
-                        "name" to name,
-                        "mobile" to normalizeMobile(number),
-                    ),
-                )
-            } ?: result.success(null)
-        } catch (error: Exception) {
-            result.error("read_failed", "无法读取所选联系人", error.message)
-        }
-    }
-
-    private fun normalizeMobile(value: String): String? {
-        var digits = value.filter(Char::isDigit)
-        if (digits.startsWith("0086") && digits.length > 11) digits = digits.drop(4)
-        if (digits.startsWith("86") && digits.length > 11) digits = digits.drop(2)
-        return if (Regex("^1\\d{10}$").matches(digits)) digits else null
     }
 }

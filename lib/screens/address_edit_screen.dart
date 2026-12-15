@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 
 import '../core/app_theme.dart';
 import '../models/models.dart';
-import '../services/contact_picker.dart';
 import '../services/mall_api.dart';
 import '../services/region_repository.dart';
 import '../widgets/common.dart';
@@ -257,24 +256,6 @@ class _AddressEditScreenState extends State<AddressEditScreen> {
       .replaceFirst(RegExp(r'(维吾尔自治区|壮族自治区|回族自治区|特别行政区)$'), '')
       .replaceFirst(RegExp(r'(自治区|自治州|地区|盟|省|市|区|县)$'), '');
 
-  Future<void> _pickContact() async {
-    try {
-      final contact = await ContactPicker.pick();
-      if (!mounted || contact == null) return;
-      if (contact.name?.isNotEmpty == true) {
-        _consignee.text = contact.name!;
-      }
-      if (contact.mobile?.isNotEmpty == true) {
-        _mobile.text = contact.mobile!;
-        showAppMessage(context, '已导入联系人和手机号');
-      } else {
-        showAppMessage(context, '所选联系人没有可用的 11 位手机号，请手动填写');
-      }
-    } catch (error) {
-      if (mounted) showAppMessage(context, error.toString());
-    }
-  }
-
   Future<void> _save() async {
     if (!_form.currentState!.validate()) return;
     if (_province == null || _city == null || _district == null) {
@@ -368,40 +349,6 @@ class _AddressEditScreenState extends State<AddressEditScreen> {
                           : '手机号格式不正确',
                     ),
                   ),
-                  if (widget.address == null) ...[
-                    const Divider(indent: 76),
-                    InkWell(
-                      onTap: _pickContact,
-                      child: const SizedBox(
-                        height: 52,
-                        child: Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 14),
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.contact_phone_outlined,
-                                color: AppColors.accent,
-                                size: 20,
-                              ),
-                              SizedBox(width: 12),
-                              Text(
-                                '从通讯录选择',
-                                style: TextStyle(
-                                  color: AppColors.ink,
-                                  fontSize: 14.5,
-                                ),
-                              ),
-                              Spacer(),
-                              Icon(
-                                Icons.chevron_right_rounded,
-                                color: Color(0xFFC8C8CE),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
                   const Divider(indent: 76),
                   SizedBox(
                     height: 56,

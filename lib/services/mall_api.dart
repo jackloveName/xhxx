@@ -5,6 +5,7 @@ import 'package:encrypt/encrypt.dart';
 import '../core/app_config.dart';
 import '../core/app_version.dart';
 import '../core/json_utils.dart';
+import '../core/web_url.dart';
 import '../models/models.dart';
 import 'api_client.dart';
 
@@ -380,7 +381,7 @@ class MallApi {
       '/mall_order/my_order/order_detail',
       query: {'orderId': '$id'},
     );
-    return OrderDetail.fromJson(asMap(data));
+    return OrderDetail.fromJson(asMap(data), fallbackId: id);
   }
 
   Future<void> cancelOrder(int id) async {
@@ -546,28 +547,14 @@ class MallApi {
     }
     final raw = asNullableString(payload['h5DownloadUrl']);
     if (raw == null) return null;
-    final uri = Uri.tryParse(_normalizeUrl(raw));
-    if (uri == null || !{'http', 'https'}.contains(uri.scheme)) return null;
+    final uri = WebUrl.tryParseHttp(raw);
+    if (uri == null) return null;
     final query = Map<String, String>.from(uri.queryParameters);
     query.remove('token');
     query['appName'] = AppConfig.brandName;
     query['statusHeight'] = '0';
     if (ApiClient.token?.isNotEmpty == true) query['token'] = ApiClient.token!;
     return uri.replace(queryParameters: query);
-  }
-
-  String _normalizeUrl(String value) {
-    var text = value.trim();
-    text = text
-        .replaceAll('&amp;', '&')
-        .replaceAll(r'\/', '/')
-        .replaceAll(r'\:', ':');
-    if (text.length >= 2 &&
-        (text.startsWith('"') || text.startsWith("'")) &&
-        text.substring(0, 1) == text.substring(text.length - 1)) {
-      text = text.substring(1, text.length - 1).trim();
-    }
-    return text;
   }
 
   String _encryptLoginPassword(String password) {

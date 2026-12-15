@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../core/app_config.dart';
 import '../core/json_utils.dart';
+import '../core/payment_countdown.dart';
 
 class Category {
   const Category({
@@ -722,6 +723,7 @@ class OrderItem {
     required this.products,
     this.shopName,
     this.deliveryType = 1,
+    this.createTime,
   });
 
   factory OrderItem.fromJson(Map<String, dynamic> json) => OrderItem(
@@ -730,6 +732,7 @@ class OrderItem {
     amountFee: asInt(json['actualTotal']),
     shopName: asNullableString(json['shopName']),
     deliveryType: asInt(json['deliveryType']),
+    createTime: asNullableString(json['createTime']),
     products: asList(json['orderItems'])
         .map((e) => OrderProduct.fromJson(asMap(e)))
         .toList(),
@@ -740,9 +743,12 @@ class OrderItem {
   final int amountFee;
   final String? shopName;
   final int deliveryType;
+  final String? createTime;
   final List<OrderProduct> products;
   double get amount => amountFee / 100;
   int get itemCount => products.fold(0, (sum, item) => sum + item.count);
+  DateTime? get paymentDeadline =>
+      resolvePaymentDeadline(status: status, createTime: createTime);
 
   String get statusText {
     switch (status) {
@@ -813,26 +819,35 @@ class OrderDetail {
     this.payType,
   });
 
-  factory OrderDetail.fromJson(Map<String, dynamic> json) => OrderDetail(
-    id: asInt(json['orderId']),
-    status: asInt(json['status']),
-    actualFee: asInt(json['actualTotal']),
-    totalFee: asInt(json['total']),
-    freightFee: asInt(json['transfee']),
-    createTime: asNullableString(json['createTime']),
-    autoCancelTime: asNullableString(json['autoCancelTime']),
-    remarks: asNullableString(json['remarks']),
-    shopName: asNullableString(json['shopName']),
-    deliveryType: asInt(json['deliveryType']),
-    address: json['orderAddr'] == null
-        ? null
-        : OrderAddress.fromJson(asMap(json['orderAddr'])),
-    products: asList(json['orderItems'])
-        .map((e) => OrderProduct.fromJson(asMap(e)))
-        .toList(),
-    canRefund: asBool(json['canRefund']),
-    payType: json['payType'] == null ? null : asInt(json['payType']),
-  );
+  factory OrderDetail.fromJson(Map<String, dynamic> json, {int? fallbackId}) {
+    final orderItems = asList(json['orderItems']);
+    final firstItem = orderItems.isEmpty ? const {} : asMap(orderItems.first);
+    final topLevelId = asInt(json['orderId']);
+    final itemId = asInt(firstItem['orderId']);
+    final id = topLevelId > 0
+        ? topLevelId
+        : itemId > 0
+        ? itemId
+        : fallbackId ?? 0;
+    return OrderDetail(
+      id: id,
+      status: asInt(json['status']),
+      actualFee: asInt(json['actualTotal']),
+      totalFee: asInt(json['total']),
+      freightFee: asInt(json['transfee']),
+      createTime: asNullableString(json['createTime']),
+      autoCancelTime: asNullableString(json['autoCancelTime']),
+      remarks: asNullableString(json['remarks']),
+      shopName: asNullableString(json['shopName']),
+      deliveryType: asInt(json['deliveryType']),
+      address: json['orderAddr'] == null
+          ? null
+          : OrderAddress.fromJson(asMap(json['orderAddr'])),
+      products: orderItems.map((e) => OrderProduct.fromJson(asMap(e))).toList(),
+      canRefund: asBool(json['canRefund']),
+      payType: json['payType'] == null ? null : asInt(json['payType']),
+    );
+  }
 
   final int id;
   final int status;
@@ -872,10 +887,14 @@ class OrderDetail {
   }
 
   DateTime? get autoCancelDate {
-    final text = autoCancelTime;
-    if (text == null || text.isEmpty) return null;
-    return DateTime.tryParse(text.replaceFirst(' ', 'T'));
+    return parsePaymentTime(autoCancelTime);
   }
+
+  DateTime? get paymentDeadline => resolvePaymentDeadline(
+    status: status,
+    createTime: createTime,
+    autoCancelTime: autoCancelTime,
+  );
 }
 
 class FavoriteItem {

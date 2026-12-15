@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../core/app_theme.dart';
 import '../core/json_utils.dart';
+import '../core/payment_countdown.dart';
 import '../models/models.dart';
 import '../services/mall_api.dart';
 import '../widgets/common.dart';
@@ -16,19 +19,41 @@ class OrderDetailScreen extends StatefulWidget {
   State<OrderDetailScreen> createState() => _OrderDetailScreenState();
 }
 
-class _OrderDetailScreenState extends State<OrderDetailScreen> {
+class _OrderDetailScreenState extends State<OrderDetailScreen>
+    with WidgetsBindingObserver {
   final _api = MallApi();
   OrderDetail? _detail;
   bool _loading = true;
   String? _error;
+  Timer? _countdownTimer;
+  Duration _remaining = Duration.zero;
+  bool _cancellingExpired = false;
+  int? _autoCancelHandledId;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
   }
 
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _countdownTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _detail != null) {
+      _startCountdown(_detail!);
+    }
+  }
+
   Future<void> _load() async {
+    _countdownTimer?.cancel();
+    _countdownTimer = null;
     setState(() {
       _loading = true;
       _error = null;
@@ -40,12 +65,63 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
         _detail = detail;
         _loading = false;
       });
+      _startCountdown(detail);
     } catch (error) {
       if (!mounted) return;
       setState(() {
         _loading = false;
         _error = error.toString();
       });
+    }
+  }
+
+  void _startCountdown(OrderDetail detail) {
+    _countdownTimer?.cancel();
+    _countdownTimer = null;
+    final deadline = detail.paymentDeadline;
+    if (detail.status != 1 || deadline == null) {
+      if (mounted) setState(() => _remaining = Duration.zero);
+      return;
+    }
+    _syncCountdown(detail, deadline);
+  }
+
+  void _syncCountdown(OrderDetail detail, DateTime deadline) {
+    final remaining = paymentRemaining(deadline);
+    if (remaining == Duration.zero) {
+      _countdownTimer?.cancel();
+      _countdownTimer = null;
+      if (mounted) setState(() => _remaining = Duration.zero);
+      _cancelExpiredOrder(detail);
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _remaining = remaining);
+    _countdownTimer ??= Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) _syncCountdown(detail, deadline);
+    });
+  }
+
+  Future<void> _cancelExpiredOrder(OrderDetail detail) async {
+    if (_cancellingExpired || _autoCancelHandledId == detail.id) return;
+    _autoCancelHandledId = detail.id;
+    if (mounted) setState(() => _cancellingExpired = true);
+    try {
+      try {
+        await _api.cancelOrder(detail.id);
+      } catch (_) {
+        // The server may already have auto-cancelled the expired order.
+      }
+      if (!mounted) return;
+      await _load();
+      if (mounted) {
+        showAppMessage(
+          context,
+          _detail?.status == 6 ? '订单超过 30 分钟未支付，已自动取消' : '订单已超时，请稍后刷新确认状态',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _cancellingExpired = false);
     }
   }
 
@@ -146,23 +222,68 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                           ),
                         ),
                       if (detail.status == 1) ...[
-                        const SizedBox(height: 9),
-                        const Row(
-                          children: [
-                            Icon(
-                              Icons.timer_outlined,
-                              color: AppColors.accent,
-                              size: 17,
-                            ),
-                            SizedBox(width: 5),
-                            Text(
-                              '请尽快完成支付，超时订单将自动取消',
-                              style: TextStyle(
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFF7ED),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: const Color(0xFFFFE0C2)),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.timer_outlined,
                                 color: AppColors.accent,
-                                fontSize: 12.5,
+                                size: 19,
                               ),
-                            ),
-                          ],
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      _cancellingExpired
+                                          ? '订单支付超时，正在自动取消'
+                                          : '支付剩余时间',
+                                      style: const TextStyle(
+                                        color: AppColors.ink,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    const Text(
+                                      '超过 30 分钟未支付，订单将自动取消',
+                                      style: TextStyle(
+                                        color: AppColors.ink2,
+                                        fontSize: 11,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (detail.paymentDeadline != null) ...[
+                                const SizedBox(width: 8),
+                                Text(
+                                  _cancellingExpired
+                                      ? '--:--:--'
+                                      : formatPaymentCountdown(_remaining),
+                                  style: const TextStyle(
+                                    color: AppColors.accent,
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w800,
+                                    fontFeatures: [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
                         ),
                       ],
                     ],

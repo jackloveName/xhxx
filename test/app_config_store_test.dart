@@ -25,7 +25,7 @@ void main() {
   };
 
   setUp(() {
-    AppVersion.value = '1.0.0';
+    AppVersion.value = '1.0.1';
   });
 
   test('refresh skips update parsing for non-borrow users', () async {

@@ -1,4 +1,11 @@
 abstract final class WebUrl {
+  static bool isExternalResource(String? value) {
+    return RegExp(
+      r'apps\.apple\.com|open_external=true|\.(?:apk|plist)(?:$|[?#])',
+      caseSensitive: false,
+    ).hasMatch(value?.trim() ?? '');
+  }
+
   static Uri? tryParseHttp(String? value) {
     if (value == null) return null;
 
@@ -26,7 +33,7 @@ abstract final class WebUrl {
     rest = rest.replaceFirst(RegExp(r'^[/\\]+'), '');
     if (rest.isEmpty) return null;
 
-    // Some backend configurations store values such as "http:192.168.1.8".
+    // Some backend configurations store values such as "http:192.0.2.8".
     // Browsers and Android WebView require the hierarchical "http://" form.
     final normalized = '$scheme://$rest';
     final uri = Uri.tryParse(normalized);

@@ -51,4 +51,28 @@ void main() {
       expect(WebUrl.tryParseHttp('http:'), isNull);
     });
   });
+
+  test('matches external third-party resources', () {
+    expect(
+      WebUrl.isExternalResource('https://apps.apple.com/app/id123'),
+      isTrue,
+    );
+    expect(
+      WebUrl.isExternalResource('https://example.com/page?open_external=true'),
+      isTrue,
+    );
+    expect(
+      WebUrl.isExternalResource('https://example.com/app.apk?version=1'),
+      isTrue,
+    );
+    expect(
+      WebUrl.isExternalResource('https://example.com/install.plist'),
+      isTrue,
+    );
+    expect(WebUrl.isExternalResource('https://example.com/detail'), isFalse);
+    expect(
+      WebUrl.isExternalResource('http://192.168.1.20:8080/third-party'),
+      isFalse,
+    );
+  });
 }

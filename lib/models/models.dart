@@ -1135,10 +1135,9 @@ class BorrowCopy {
     ),
     verified: BorrowStateCopy(
       amountLabel: '可用额度',
-      amountText: '80,000',
+      amountText: '--',
       verificationText: '认证通过',
       ctaText: '查看服务',
-      quotaAmount: 80000,
     ),
   );
 

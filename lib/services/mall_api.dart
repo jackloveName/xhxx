@@ -531,30 +531,161 @@ class MallApi {
   }
 
   Future<Uri?> borrowAgreementUri() async {
-    final data = await api.get(
-      '/mall_admin/ua/app/sys_config/get/value/config/'
-      '${Uri.encodeComponent(AppConfig.borrowAgreementKey)}',
+    final result = await borrowServiceResult();
+    return result.uri;
+  }
+
+  Future<({dynamic raw, Uri? uri})> borrowServiceResult() async {
+    final raw = await api.get('/mall-connect/goods/self/goods/getUrl');
+    if (_extractRedirectMethod(raw) == 'shop') {
+      return (raw: raw, uri: borrowServiceUriFromResponse(raw));
+    }
+    final h5DownloadUrl = await _systemH5DownloadUrl();
+    return (
+      raw: raw,
+      uri: borrowServiceUriFromResponse(
+        raw,
+        preferredUrl: h5DownloadUrl,
+        allowResponseUrl: false,
+      ),
     );
-    Map<String, dynamic> payload;
-    if (data is Map) {
-      payload = asMap(data);
-    } else {
+  }
+
+  String? _extractRedirectMethod(dynamic data, [int depth = 0]) {
+    if (data == null || depth > 8) return null;
+    if (data is String) {
       try {
-        payload = asMap(jsonDecode(asString(data)));
+        return _extractRedirectMethod(jsonDecode(data), depth + 1);
       } catch (_) {
         return null;
       }
     }
-    final raw = asNullableString(payload['h5DownloadUrl']);
+    if (data is! Map) return null;
+    final payload = asMap(data);
+    final direct = asNullableString(payload['redirectMethod']);
+    if (direct != null) return direct;
+    for (final key in const ['data', 'result', 'value']) {
+      final nested = _extractRedirectMethod(payload[key], depth + 1);
+      if (nested != null) return nested;
+    }
+    return null;
+  }
+
+  Future<String?> _systemH5DownloadUrl() async {
+    try {
+      final raw = await appConfig();
+      return asNullableString(_decodeConfigPayload(raw)['h5DownloadUrl']);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Map<String, dynamic> _decodeConfigPayload(dynamic raw, [int depth = 0]) {
+    if (raw == null || depth > 8) return const {};
+    if (raw is String) {
+      try {
+        return _decodeConfigPayload(jsonDecode(raw), depth + 1);
+      } catch (_) {
+        return const {};
+      }
+    }
+    if (raw is! Map) return const {};
+    final payload = asMap(raw);
+    if (payload.containsKey('h5DownloadUrl')) return payload;
+    for (final key in const [
+      'data',
+      'paramValue',
+      'config',
+      'value',
+      'result',
+    ]) {
+      if (payload[key] == null) continue;
+      final nested = _decodeConfigPayload(payload[key], depth + 1);
+      if (nested.isNotEmpty) return nested;
+    }
+    return payload;
+  }
+
+  Future<bool> getOtherContactStored() async {
+    final data = await api.get('/mall-connect/kyc/get_user_own_other_contact');
+    if (data is Map) {
+      final payload = asMap(data);
+      for (final key in const [
+        'value',
+        'result',
+        'stored',
+        'otherContact',
+        'flag',
+      ]) {
+        if (payload.containsKey(key)) return asBool(payload[key]);
+      }
+    }
+    return asBool(data);
+  }
+
+  Future<void> uploadOtherContacts({
+    required int userId,
+    required List<Map<String, String>> contacts,
+  }) async {
+    await api.sendVoid(
+      '/mall-connect/kyc/set_other_contact',
+      body: {'userId': userId, 'otherContact': jsonEncode(contacts)},
+    );
+  }
+
+  Uri? borrowServiceUriFromResponse(
+    dynamic data, {
+    String? preferredUrl,
+    bool allowResponseUrl = true,
+  }) {
+    final raw =
+        preferredUrl != null && WebUrl.tryParseHttp(preferredUrl) != null
+        ? preferredUrl
+        : allowResponseUrl
+        ? _extractBorrowServiceUrl(data)
+        : null;
     if (raw == null) return null;
     final uri = WebUrl.tryParseHttp(raw);
     if (uri == null) return null;
     final query = Map<String, String>.from(uri.queryParameters);
-    query.remove('token');
     query['appName'] = AppConfig.brandName;
     query['statusHeight'] = '0';
-    if (ApiClient.token?.isNotEmpty == true) query['token'] = ApiClient.token!;
+    if (ApiClient.token?.isNotEmpty == true) {
+      query.putIfAbsent('token', () => ApiClient.token!);
+    }
     return uri.replace(queryParameters: query);
+  }
+
+  String? _extractBorrowServiceUrl(dynamic data) {
+    if (data == null) return null;
+    if (data is String) {
+      final text = data.trim();
+      if (text.isEmpty) return null;
+      if (WebUrl.tryParseHttp(text) != null) return text;
+      try {
+        return _extractBorrowServiceUrl(jsonDecode(text));
+      } catch (_) {
+        return null;
+      }
+    }
+    if (data is Map) {
+      final payload = asMap(data);
+      for (final key in const [
+        'h5DownloadUrl',
+        'url',
+        'link',
+        'jumpUrl',
+        'goodsUrl',
+      ]) {
+        final value = asNullableString(payload[key]);
+        if (value != null) return value;
+      }
+      for (final key in const ['data', 'value', 'result']) {
+        final nested = _extractBorrowServiceUrl(payload[key]);
+        if (nested != null) return nested;
+      }
+    }
+    return null;
   }
 
   String _encryptLoginPassword(String password) {

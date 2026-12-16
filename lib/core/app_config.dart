@@ -8,7 +8,6 @@ abstract final class AppConfig {
   static const locale = 'zh_CN';
   static const agreementConfigKey = brandName;
   static const borrowCopyConfigKey = '${brandName}_BORROW_MODULE_COPY';
-  static const borrowAgreementKey = brandName;
   static const alipayAppId = '20000067';
   static const showsPrice = true;
 

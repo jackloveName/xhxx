@@ -11,22 +11,26 @@ class BorrowFeatureCard extends StatelessWidget {
     super.key,
     required this.store,
     required this.onApply,
+    this.busy = false,
   });
 
   final BorrowStore store;
   final VoidCallback onApply;
+  final bool busy;
 
   @override
   Widget build(BuildContext context) {
     final copy = store.copy;
-    final verified = store.quotaAmount != null;
+    final verified = store.verified;
     final stateCopy = verified
         ? copy.verified
         : store.state == BorrowVerificationState.loading
         ? copy.loading
         : copy.unverified;
-    final quota = verified
-        ? NumberFormat.decimalPattern('zh_CN').format(store.quotaAmount)
+    final quotaAmount = store.quotaAmount;
+    final hasQuota = verified && quotaAmount != null;
+    final quota = hasQuota
+        ? NumberFormat.decimalPattern('zh_CN').format(quotaAmount)
         : stateCopy.amountText;
 
     return Container(
@@ -155,12 +159,12 @@ class BorrowFeatureCard extends StatelessWidget {
                                   quota,
                                   style: TextStyle(
                                     color: AppColors.ink,
-                                    fontSize: verified ? 45 : 32,
+                                    fontSize: hasQuota ? 45 : 32,
                                     fontWeight: FontWeight.w900,
-                                    letterSpacing: verified ? -2 : -1,
+                                    letterSpacing: hasQuota ? -2 : -1,
                                   ),
                                 ),
-                                if (verified) ...[
+                                if (hasQuota) ...[
                                   const SizedBox(width: 4),
                                   Text(
                                     copy.currencyUnit,
@@ -242,7 +246,7 @@ class BorrowFeatureCard extends StatelessWidget {
                   width: double.infinity,
                   height: 50,
                   child: FilledButton(
-                    onPressed: onApply,
+                    onPressed: busy ? null : onApply,
                     style: FilledButton.styleFrom(
                       padding: EdgeInsets.zero,
                       shape: const StadiumBorder(),
@@ -258,20 +262,33 @@ class BorrowFeatureCard extends StatelessWidget {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
+                            if (busy) ...[
+                              const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                            ],
                             Text(
-                              stateCopy.ctaText,
+                              busy ? '正在打开' : stateCopy.ctaText,
                               style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 15,
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
-                            const SizedBox(width: 6),
-                            const Icon(
-                              Icons.arrow_forward_rounded,
-                              color: Colors.white,
-                              size: 17,
-                            ),
+                            if (!busy) ...[
+                              const SizedBox(width: 6),
+                              const Icon(
+                                Icons.arrow_forward_rounded,
+                                color: Colors.white,
+                                size: 17,
+                              ),
+                            ],
                           ],
                         ),
                       ),

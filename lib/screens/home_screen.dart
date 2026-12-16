@@ -7,11 +7,13 @@ import 'package:provider/provider.dart';
 import '../core/app_config.dart';
 import '../core/app_theme.dart';
 import '../models/models.dart';
+import '../services/borrow_contact_flow.dart';
 import '../services/mall_api.dart';
 import '../stores/borrow_store.dart';
 import '../stores/session_store.dart';
 import '../widgets/borrow_card.dart';
 import '../widgets/common.dart';
+import '../widgets/contact_permission_dialog.dart';
 import 'borrow_agreement_screen.dart';
 import 'product_detail_screen.dart';
 import 'search_screen.dart';
@@ -39,6 +41,8 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _showBackToTop = false;
   String? _error;
   String? _loadMoreError;
+  bool _openingBorrowService = false;
+  BorrowContactFlow? _borrowContactFlow;
 
   List<Spu> get _visibleProducts =>
       _products.where((item) => !_failedImageIds.contains(item.id)).toList();
@@ -68,12 +72,20 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    _borrowContactFlow?.cancel();
     _heroTimer?.cancel();
     _heroController.dispose();
     _scroll
       ..removeListener(_onScroll)
       ..dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final session = context.watch<SessionStore>();
+    unawaited(_loadBorrowServiceUri(session));
   }
 
   void _onScroll() {
@@ -121,11 +133,72 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _refreshAll() async {
     final session = context.read<SessionStore>();
     final borrow = context.read<BorrowStore>();
+    await session.refreshProfile();
+    if (!mounted) return;
     await Future.wait([
-      session.refreshProfile(),
       borrow.refresh(session.profile),
+      if (session.borrowEnabled) _loadBorrowServiceUri(session, force: true),
       if (_selectedCategoryId != null) _loadPage(1, reset: true),
     ]);
+  }
+
+  Future<void> _loadBorrowServiceUri(
+    SessionStore session, {
+    bool force = false,
+  }) async {
+    await context.read<BorrowStore>().refreshServiceUri(
+      session.profile,
+      force: force,
+    );
+  }
+
+  Future<void> _openBorrowService() async {
+    if (_openingBorrowService) return;
+    final session = context.read<SessionStore>();
+    if (!session.borrowEnabled) return;
+    final borrow = context.read<BorrowStore>();
+    setState(() => _openingBorrowService = true);
+    try {
+      await borrow.ensureServiceData(session.profile);
+      if (!mounted) return;
+      final uri = borrow.serviceUri;
+      if (uri == null || !borrow.hasServiceData) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('服务入口暂不可用，请稍后再试')));
+        return;
+      }
+      final enableUniBridge = borrow.redirectMethod != 'shop';
+      if (!enableUniBridge) {
+        final flow = BorrowContactFlow(
+          session: session,
+          borrow: borrow,
+          showPermissionReminder: () =>
+              ContactPermissionDialog.showAndOpenSettings(context),
+        );
+        _borrowContactFlow = flow;
+        try {
+          final result = await flow.ensureShopRequirement();
+          if (!mounted || result == BorrowContactFlowResult.cancelled) return;
+        } finally {
+          if (identical(_borrowContactFlow, flow)) _borrowContactFlow = null;
+        }
+      }
+      if (!mounted) return;
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => BorrowAgreementScreen(
+            serviceUri: uri,
+            enableUniBridge: enableUniBridge,
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('$error')));
+    } finally {
+      if (mounted) setState(() => _openingBorrowService = false);
+    }
   }
 
   Future<void> _selectCategory(int id) async {
@@ -218,11 +291,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     child: showBorrow
                         ? BorrowFeatureCard(
                             store: borrow,
-                            onApply: () => Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => const BorrowAgreementScreen(),
-                              ),
-                            ),
+                            busy: _openingBorrowService,
+                            onApply: _openBorrowService,
                           )
                         : _hero(),
                   ),

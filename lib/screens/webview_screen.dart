@@ -1,15 +1,25 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../core/app_theme.dart';
 import '../core/web_url.dart';
+import '../services/uni_web_bridge.dart';
 import '../widgets/common.dart';
 
 class WebViewScreen extends StatefulWidget {
-  const WebViewScreen({super.key, required this.title, required this.url});
+  const WebViewScreen({
+    super.key,
+    required this.title,
+    required this.url,
+    this.onUniMessage,
+  });
+
   final String title;
   final String url;
+  final FutureOr<bool> Function(Map<String, dynamic> payload)? onUniMessage;
 
   @override
   State<WebViewScreen> createState() => _WebViewScreenState();
@@ -25,58 +35,120 @@ class _WebViewScreenState extends State<WebViewScreen> {
   void initState() {
     super.initState();
     _title = widget.title;
-    final controller = WebViewController()
-      ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setBackgroundColor(const Color(0xFFFBFAF7))
-      ..setNavigationDelegate(
-        NavigationDelegate(
-          onProgress: (value) {
-            if (mounted) setState(() => _progress = value);
-          },
-          onPageFinished: (_) async {
-            if (!mounted) return;
+    _controller = WebViewController();
+    unawaited(_initializeController());
+  }
+
+  Future<void> _initializeController() async {
+    final controller = _controller;
+    await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
+    await controller.setBackgroundColor(const Color(0xFFFBFAF7));
+    if (widget.onUniMessage != null) {
+      await controller.addJavaScriptChannel(
+        UniWebBridge.channelName,
+        onMessageReceived: (message) {
+          unawaited(_handleUniBridgeMessage(message.message));
+        },
+      );
+    }
+    await controller.setNavigationDelegate(
+      NavigationDelegate(
+        onPageStarted: (_) {
+          if (widget.onUniMessage != null) {
+            unawaited(_installUniBridge());
+          }
+        },
+        onProgress: (value) {
+          if (mounted) setState(() => _progress = value);
+        },
+        onPageFinished: (_) async {
+          if (widget.onUniMessage != null) {
+            unawaited(_installUniBridge());
+          }
+          if (mounted) {
             setState(() {
               _progress = 100;
               _failed = false;
             });
-            final title = await _controller.getTitle();
-            if (mounted && title?.trim().isNotEmpty == true) {
-              setState(() => _title = title!.trim());
+          }
+          final title = await controller.getTitle();
+          if (mounted && title?.trim().isNotEmpty == true) {
+            setState(() => _title = title!.trim());
+          }
+        },
+        onWebResourceError: (error) {
+          if (error.isForMainFrame == false) return;
+          if (mounted) setState(() => _failed = true);
+        },
+        onNavigationRequest: (request) async {
+          final rawUri = Uri.tryParse(request.url);
+          if (rawUri != null &&
+              const ['about', 'data', 'blob'].contains(rawUri.scheme)) {
+            return NavigationDecision.navigate;
+          }
+          final webUri = WebUrl.tryParseHttp(request.url);
+          if (webUri != null) {
+            if (webUri.toString() != request.url) {
+              await controller.loadRequest(webUri);
+              return NavigationDecision.prevent;
             }
-          },
-          onWebResourceError: (error) {
-            if (error.isForMainFrame == false) return;
-            if (mounted) setState(() => _failed = true);
-          },
-          onNavigationRequest: (request) async {
-            final rawUri = Uri.tryParse(request.url);
-            if (rawUri != null &&
-                const ['about', 'data', 'blob'].contains(rawUri.scheme)) {
-              return NavigationDecision.navigate;
-            }
-            final webUri = WebUrl.tryParseHttp(request.url);
-            if (webUri != null) {
-              if (webUri.toString() != request.url) {
-                await _controller.loadRequest(webUri);
-                return NavigationDecision.prevent;
-              }
-              return NavigationDecision.navigate;
-            }
-            if (rawUri != null &&
-                const ['tel', 'mailto', 'sms'].contains(rawUri.scheme)) {
-              await launchUrl(rawUri, mode: LaunchMode.externalApplication);
-            }
-            return NavigationDecision.prevent;
-          },
-        ),
-      );
-    _controller = controller;
+            return NavigationDecision.navigate;
+          }
+          if (rawUri != null &&
+              const ['tel', 'mailto', 'sms'].contains(rawUri.scheme)) {
+            await launchUrl(rawUri, mode: LaunchMode.externalApplication);
+          }
+          return NavigationDecision.prevent;
+        },
+      ),
+    );
     final initialUri = WebUrl.tryParseHttp(widget.url);
     if (initialUri == null) {
-      _failed = true;
+      if (mounted) setState(() => _failed = true);
       return;
     }
-    controller.loadRequest(initialUri);
+    if (!mounted) return;
+    await controller.loadRequest(initialUri);
+  }
+
+  Future<void> _installUniBridge() async {
+    try {
+      await _controller.runJavaScript(UniWebBridge.compatibilityScript);
+    } catch (_) {
+      // The bridge is injected again after page load.
+    }
+  }
+
+  Future<void> _handleUniBridgeMessage(String rawMessage) async {
+    final callback = widget.onUniMessage;
+    if (callback == null) return;
+    final payload = UniWebBridge.parseMessage(rawMessage);
+    if (payload == null) return;
+    try {
+      final shouldReload = await callback(payload);
+      if (shouldReload && mounted) {
+        setState(() {
+          _failed = false;
+          _progress = 0;
+        });
+        await _controller.reload();
+      }
+    } catch (error) {
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('操作失败'),
+          content: Text('$error'),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('知道了'),
+            ),
+          ],
+        ),
+      );
+    }
   }
 
   void _reload() {

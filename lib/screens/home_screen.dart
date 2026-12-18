@@ -168,6 +168,7 @@ class _HomeScreenState extends State<HomeScreen> {
         return;
       }
       final enableUniBridge = borrow.redirectMethod != 'shop';
+      final showAppBar = borrow.redirectMethod != 'shop';
       if (!enableUniBridge) {
         final flow = BorrowContactFlow(
           session: session,
@@ -189,6 +190,7 @@ class _HomeScreenState extends State<HomeScreen> {
           builder: (_) => BorrowAgreementScreen(
             serviceUri: uri,
             enableUniBridge: enableUniBridge,
+            showAppBar: showAppBar,
           ),
         ),
       );

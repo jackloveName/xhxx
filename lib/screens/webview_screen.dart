@@ -15,11 +15,13 @@ class WebViewScreen extends StatefulWidget {
     required this.title,
     required this.url,
     this.onUniMessage,
+    this.showAppBar = true,
   });
 
   final String title;
   final String url;
   final FutureOr<bool> Function(Map<String, dynamic> payload)? onUniMessage;
+  final bool showAppBar;
 
   @override
   State<WebViewScreen> createState() => _WebViewScreenState();
@@ -71,9 +73,11 @@ class _WebViewScreenState extends State<WebViewScreen> {
               _failed = false;
             });
           }
-          final title = await controller.getTitle();
-          if (mounted && title?.trim().isNotEmpty == true) {
-            setState(() => _title = title!.trim());
+          if (widget.showAppBar) {
+            final title = await controller.getTitle();
+            if (mounted && title?.trim().isNotEmpty == true) {
+              setState(() => _title = title!.trim());
+            }
           }
         },
         onWebResourceError: (error) {
@@ -161,33 +165,46 @@ class _WebViewScreenState extends State<WebViewScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final content = Stack(
+      children: [
+        if (!_failed) WebViewWidget(controller: _controller),
+        if (_progress < 100 && !_failed)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: LinearProgressIndicator(
+              value: _progress <= 0 ? null : _progress / 100,
+              minHeight: 2,
+              color: AppColors.accent,
+              backgroundColor: Colors.transparent,
+            ),
+          ),
+        if (_failed)
+          EmptyState(
+            icon: Icons.wifi_off_rounded,
+            title: '页面加载失败',
+            message: '请检查网络后重试。',
+            actionText: '重新加载',
+            onAction: _reload,
+          ),
+      ],
+    );
     return Scaffold(
-      appBar: AppBar(leading: const AppBackButton(), title: Text(_title)),
-      body: Stack(
-        children: [
-          if (!_failed) WebViewWidget(controller: _controller),
-          if (_progress < 100 && !_failed)
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              child: LinearProgressIndicator(
-                value: _progress <= 0 ? null : _progress / 100,
-                minHeight: 2,
-                color: AppColors.accent,
-                backgroundColor: Colors.transparent,
+      appBar: widget.showAppBar
+          ? AppBar(leading: const AppBackButton(), title: Text(_title))
+          : null,
+      body: widget.showAppBar
+          ? content
+          : ColoredBox(
+              color: Colors.white,
+              child: Padding(
+                padding: EdgeInsets.only(
+                  top: MediaQuery.paddingOf(context).top,
+                ),
+                child: content,
               ),
             ),
-          if (_failed)
-            EmptyState(
-              icon: Icons.wifi_off_rounded,
-              title: '页面加载失败',
-              message: '请检查网络后重试。',
-              actionText: '重新加载',
-              onAction: _reload,
-            ),
-        ],
-      ),
     );
   }
 }

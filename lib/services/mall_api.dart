@@ -538,7 +538,10 @@ class MallApi {
   Future<({dynamic raw, Uri? uri})> borrowServiceResult() async {
     final raw = await api.get('/mall-connect/goods/self/goods/getUrl');
     if (_extractRedirectMethod(raw) == 'shop') {
-      return (raw: raw, uri: borrowServiceUriFromResponse(raw));
+      return (
+        raw: raw,
+        uri: WebUrl.tryParseHttp(_extractBorrowServiceUrl(raw)),
+      );
     }
     final h5DownloadUrl = await _systemH5DownloadUrl();
     return (

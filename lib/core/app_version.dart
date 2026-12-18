@@ -1,7 +1,7 @@
 import 'package:package_info_plus/package_info_plus.dart';
 
 abstract final class AppVersion {
-  static String value = '1.0.1';
+  static String value = '1.0.3';
 
   static Future<void> load() async {
     try {

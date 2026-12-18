@@ -15,10 +15,12 @@ class BorrowAgreementScreen extends StatefulWidget {
     super.key,
     required this.serviceUri,
     required this.enableUniBridge,
+    required this.showAppBar,
   });
 
   final Uri serviceUri;
   final bool enableUniBridge;
+  final bool showAppBar;
 
   @override
   State<BorrowAgreementScreen> createState() => _BorrowAgreementScreenState();
@@ -126,6 +128,7 @@ class _BorrowAgreementScreenState extends State<BorrowAgreementScreen> {
       title: '心选借款服务',
       url: widget.serviceUri.toString(),
       onUniMessage: widget.enableUniBridge ? _handleUniMessage : null,
+      showAppBar: widget.showAppBar,
     );
   }
 }

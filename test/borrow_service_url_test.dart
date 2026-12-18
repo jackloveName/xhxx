@@ -74,9 +74,8 @@ void main() {
       expect(client.configRequestedPath, isNull);
       expect(uri?.host, '192.168.1.20');
       expect(uri?.port, 8080);
-      expect(uri?.queryParameters['appName'], '小花心选');
-      expect(uri?.queryParameters['statusHeight'], '0');
-      expect(uri?.queryParameters['token'], 'test-token');
+      expect(uri?.query, isEmpty);
+      expect(uri?.toString(), 'http://192.168.1.20:8080/goods/h5');
     },
   );
 
@@ -107,7 +106,23 @@ void main() {
 
     final uri = await api.borrowAgreementUri();
 
-    expect(uri?.queryParameters['token'], 'token-from-get-url');
+    expect(
+      uri?.toString(),
+      'https://example.com/goods/h5?token=token-from-get-url',
+    );
+  });
+
+  test('keeps shop getUrl hash route URL unchanged', () async {
+    const token = 'header.payload.signature-from-hash';
+    const rawUrl = 'https://h5app.zhinanyi.com/#/?fastMode=1&token=$token';
+    final client = _FakeApiClient({'redirectMethod': 'shop', 'url': rawUrl});
+    final api = MallApi(client: client);
+
+    final uri = await api.borrowAgreementUri();
+
+    expect(uri?.toString(), rawUrl);
+    expect(uri?.query, isEmpty);
+    expect(uri?.fragment, '/?fastMode=1&token=$token');
   });
 
   test('reads current user contact upload status with GET', () async {
